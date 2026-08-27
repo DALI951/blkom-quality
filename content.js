@@ -11,28 +11,77 @@
     });
   }
 
-  // blkom's player = Video.js (vjs-tech). It builds the <video> + quality menu
-  // DYNAMICALLY after page load, so a document_start source reorder is undone.
-  // The reliable switch is the Video.js quality-selector menu: its items render
-  // as `li.vjs-menu-item` whose text is the resolution (e.g. "1080p"). We click
-  // the highest one whenever the menu re-renders, and stop once it's active
-  // (`.vjs-selected`). A source-reorder backup covers servers with no menu.
+  // blkom's player = Video.js with the `videojs-resolution-switcher` plugin
+  // (confirmed live: videojs-resolution-switcher.js, li.vjs-menu-item NNNp).
+  // The reliable switch is the plugin's OWN API, not clicking menu <li>s:
+  //   player.currentResolution(label)   // setter
+  //   player.getGroupedSrc()            // -> [{ label, res?, sources }]
+  // Content scripts run in an isolated world and can't see the page's
+  // `window.videojs`, so we inject a MAIN-WORLD script that reaches the
+  // real player object and calls the API. It lives in the page and re-asserts
+  // as the player (re)initializes. A DOM click + <source> reorder remain as
+  // fallbacks for players that don't expose the plugin API.
 
-  let lastClickedAt = 0;
-  const dbg = (window.__blkomQuality = {
-    scans: 0,
-    lastBestRes: -1,
-    lastAction: "none",
-    log: [],
-    clickCount: 0,
-  });
-  function log(msg) {
-    dbg.log.push(msg);
+  function injectMainWorld() {
+    if (document.getElementById("blkom-quality-main")) return;
+    const s = document.createElement("script");
+    s.id = "blkom-quality-main";
+    s.textContent = `
+(function () {
+  var dbg = (window.__blkomQualityMain = { runs: 0, lastAction: 'none', log: [] });
+  function log(m) { dbg.log.push(m); try { console.log('[blkom-quality]', m); } catch (e) {} }
+  function resOfGroup(g) {
+    if (g && g.res) return g.res;
+    var m = (g && g.label || '').match(/(\\d{3,4})\\s*p/i);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  function bestLabel(p) {
+    if (!p || !p.getGroupedSrc) return null;
+    var groups = [];
+    try { groups = p.getGroupedSrc() || []; } catch (e) { return null; }
+    var best = null, bestRes = -1;
+    for (var i = 0; i < groups.length; i++) {
+      var r = resOfGroup(groups[i]);
+      if (r > bestRes) { bestRes = r; best = groups[i]; }
+    }
+    return best ? best.label : null;
+  }
+  function setBest(p, label) {
+    if (!p || !label) return false;
+    var cur = null;
+    try { cur = p.currentResolution ? p.currentResolution() : null; } catch (e) {}
+    if (cur && cur.label === label) return false; // already max
     try {
-      console.log("[blkom-quality]", msg);
-    } catch (_) {}
+      p.currentResolution(label);
+      dbg.lastAction = 'set ' + label;
+      log('set highest resolution ' + label);
+      return true;
+    } catch (e) {
+      dbg.lastAction = 'set-error: ' + (e && e.message);
+      return false;
+    }
+  }
+  function scan() {
+    dbg.runs++;
+    var vjs = window.videojs || (window.Shadow && window.Shadow.videojs) || null;
+    var players = [];
+    if (vjs) { try { players = Object.keys(vjs.players || {}).map(function (k) { return vjs.players[k]; }); } catch (e) {} }
+    if (!players.length) { dbg.lastAction = 'no-players'; return; }
+    for (var i = 0; i < players.length; i++) {
+      var p = players[i];
+      var label = bestLabel(p);
+      if (label) setBest(p, label);
+    }
+  }
+  scan();
+  setInterval(scan, 600);
+})();
+`;
+    (document.head || document.documentElement).appendChild(s);
   }
 
+  // ---- Fallback 1: click the highest li.vjs-menu-item (only if API path can't) ----
+  let lastClickedAt = 0;
   function isActive(li) {
     return Boolean(
       li &&
@@ -40,14 +89,9 @@
           li.getAttribute("aria-checked") === "true")
     );
   }
-
-  // Open the dropdown that owns the given menu item, if it isn't already.
   function openMenuFor(li) {
     const menu = li.closest(".vjs-menu");
-    // The control button wraps the menu: <button class="vjs-menu-button ...">.
-    const ctrl = menu
-      ? menu.closest(".vjs-menu-button")
-      : null;
+    const ctrl = menu ? menu.closest(".vjs-menu-button") : null;
     for (const btn of [ctrl, document.querySelector(".vjs-quality-selector")]) {
       if (btn && !btn.classList.contains("vjs-open")) {
         try {
@@ -56,12 +100,8 @@
       }
     }
   }
-
   function clickBestQualityMenu() {
-    // videojs-quality-selector items. Prefer the <li> markers themselves.
-    const items = Array.from(
-      document.querySelectorAll("li.vjs-menu-item")
-    );
+    const items = Array.from(document.querySelectorAll("li.vjs-menu-item"));
     let bestP = -1,
       bestLi = null;
     for (const li of items) {
@@ -74,50 +114,23 @@
         bestLi = li;
       }
     }
-    if (!bestLi) {
-      dbg.lastAction = "no-menu-items";
-      return false;
-    }
-    dbg.lastBestRes = bestP;
-
-    // Already on the highest quality -> stop (don't re-click / loop).
-    if (isActive(bestLi)) {
-      dbg.lastAction = "already-max";
-      log("highest already active (" + bestP + "p), stopping");
-      return false;
-    }
-    dbg.lastAction = "clicking-" + bestP + "p";
-    log("menu open, clicking highest item " + bestP + "p");
-
-    // Throttle so a VJS source reload (which re-renders the menu) doesn't
-    // cause an endless rapid-fire of clicks.
+    if (!bestLi) return;
+    if (isActive(bestLi)) return;
     const now = Date.now();
-    if (now - lastClickedAt < 800) return false;
+    if (now - lastClickedAt < 800) return;
     lastClickedAt = now;
-
     openMenuFor(bestLi);
-
-    // The menu re-renders on open in some builds; re-find the target by res.
     let target =
       Array.from(document.querySelectorAll("li.vjs-menu-item")).find((li) => {
         const m = (li.textContent || "").trim().match(/^(\d{3,4})\s*p$/i);
         return m && parseInt(m[1], 10) === bestP;
       }) || bestLi;
-
     try {
       target.click();
-      dbg.clickCount++;
-      log("clicked " + bestP + "p item (aria-checked was false)");
-    } catch (e) {
-      if (e instanceof Error) {
-        dbg.lastAction = "click-error: " + e.message;
-      }
-    }
-    return true;
+    } catch (_) {}
   }
 
-  // Backup: reorder <source> + override the <video> src to the highest res,
-  // only for videos whose res comes from <source> elements (no selector menu).
+  // ---- Fallback 2: reorder <source> + override <video> src ----
   const fixedSrc = new WeakSet();
   function resOf(el) {
     const raw = el.getAttribute && el.getAttribute("res");
@@ -131,13 +144,14 @@
   }
   function fixVideoSources(v) {
     if (fixedSrc.has(v) || v.tagName !== "VIDEO") return;
-    const sources = Array.from(v.querySelectorAll("source")).filter((s) => resOf(s) > 0);
-    if (sources.length < 2) return;
-    // If there's a VJS quality menu, prefer the menu click; leave sources alone.
-    const hasMenu = document.querySelector(
-      "li.vjs-menu-item, .vjs-quality-selector"
+    const sources = Array.from(v.querySelectorAll("source")).filter(
+      (s) => resOf(s) > 0
     );
-    if (hasMenu) return;
+    if (sources.length < 2) return;
+    if (document.querySelector("li.vjs-menu-item, .vjs-quality-selector")) {
+      // A VJS menu exists; the API/click path will handle it. Don't fight.
+      return;
+    }
     sources.sort((a, b) => resOf(b) - resOf(a));
     const best = sources[0];
     let changed = false;
@@ -167,6 +181,7 @@
 
   async function run() {
     if (!(await enabled())) return;
+    injectMainWorld();
     scan();
   }
 

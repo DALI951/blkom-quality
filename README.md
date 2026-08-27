@@ -4,14 +4,14 @@ Chrome MV3 extension (loads in Brave/Edge/Chromium) that forces **blkom's** vide
 
 ## How it works
 
-Blkom's player is **Video.js** (`vjs-tech`). It builds the `<video>` and its quality selector **dynamically after page load**, using the `videojs-quality-selector` plugin — a menu listing `360p / 480p / 720p / 1080p`.
+Blkom's player is **Video.js** using the **`videojs-resolution-switcher`** plugin (confirmed live). It builds the `<video>` and its resolution menu dynamically after page load.
 
-`content.js` runs on a tight MutationObserver + interval and:
+`content.js` switches to the highest quality the **officially supported way** — by calling the plugin's **player API**, not by faking clicks:
 
-1. **Clicks the highest-quality item in the Video.js quality menu** (`li.vjs-menu-item` whose text is e.g. `1080p`). It **opens the dropdown first** (clicking a hidden item does nothing in Video.js), then clicks the highest item. It only acts when the highest item isn't already active (`aria-checked="true"` / `.vjs-selected`), so it switches up to max and then stops.
-2. **Backup** for servers with no quality menu: reorders `<source>` elements highest-first and points the `<video src>` at the highest-res URL.
+1. It injects a **main-world script** into the page (needed because content scripts run in an isolated world and can't see the page's `window.videojs`). That script finds the Video.js player and calls `player.currentResolution("<highest label>")`, reading the available resolutions via `player.getGroupedSrc()`. It re-asserts on an interval so it catches the player whenever it (re)initializes.
+2. **Fallbacks** for players that don't expose the plugin API: click the highest `li.vjs-menu-item`, and reorder `<source>` + point `<video src>` at the highest-res URL.
 
-Each video is switched only until the max quality becomes active, so it doesn't fight your manual choice or loop.
+It stops as soon as the highest resolution is already active, so it never fights your manual choice or loops.
 
 ## Install (Brave / Chrome / Edge)
 
