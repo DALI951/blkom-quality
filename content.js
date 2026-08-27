@@ -20,35 +20,51 @@
 
   let lastClickedAt = 0;
 
+  function isActive(li) {
+    return Boolean(
+      li &&
+        (li.classList.contains("vjs-selected") ||
+          li.getAttribute("aria-checked") === "true")
+    );
+  }
+
+  // Open the dropdown that owns the given menu item, if it isn't already.
+  function openMenuFor(li) {
+    const menu = li.closest(".vjs-menu");
+    // The control button wraps the menu: <button class="vjs-menu-button ...">.
+    const ctrl = menu
+      ? menu.closest(".vjs-menu-button")
+      : null;
+    for (const btn of [ctrl, document.querySelector(".vjs-quality-selector")]) {
+      if (btn && !btn.classList.contains("vjs-open")) {
+        try {
+          btn.click();
+        } catch (_) {}
+      }
+    }
+  }
+
   function clickBestQualityMenu() {
-    // videojs-quality-selector items (and their inner text spans).
+    // videojs-quality-selector items. Prefer the <li> markers themselves.
     const items = Array.from(
-      document.querySelectorAll(
-        "li.vjs-menu-item, li.vjs-menu-item .vjs-menu-item-text"
-      )
+      document.querySelectorAll("li.vjs-menu-item")
     );
     let bestP = -1,
-      bestEl = null;
-    for (const el of items) {
-      const txt = (el.textContent || "").trim();
+      bestLi = null;
+    for (const li of items) {
+      const txt = (li.textContent || "").trim().split("\n")[0].trim();
       const m = txt.match(/^(\d{3,4})\s*p$/i);
       if (!m) continue;
       const p = parseInt(m[1], 10);
       if (p > bestP) {
         bestP = p;
-        bestEl = el;
+        bestLi = li;
       }
     }
-    if (!bestEl) return false;
+    if (!bestLi) return false;
 
-    // Click target = the <li class="vjs-menu-item"> (the inner span bubbles ok).
-    const li =
-      bestEl.closest && bestEl.closest("li.vjs-menu-item")
-        ? bestEl.closest("li.vjs-menu-item")
-        : bestEl.parentElement;
-
-    // Already on the highest quality -> don't keep clicking.
-    if (li && li.classList.contains("vjs-selected")) return false;
+    // Already on the highest quality -> stop (don't re-click / loop).
+    if (isActive(bestLi)) return false;
 
     // Throttle so a VJS source reload (which re-renders the menu) doesn't
     // cause an endless rapid-fire of clicks.
@@ -56,17 +72,17 @@
     if (now - lastClickedAt < 800) return false;
     lastClickedAt = now;
 
-    // Some quality-selector builds only honour the click when the menu is open.
-    const btn =
-      (li && li.closest(".vjs-quality-selector")) ||
-      document.querySelector(".vjs-quality-selector, .vjs-icon-cog");
-    if (btn && !btn.classList.contains("vjs-open")) {
-      try {
-        btn.click();
-      } catch (_) {}
-    }
+    openMenuFor(bestLi);
+
+    // The menu re-renders on open in some builds; re-find the target by res.
+    let target =
+      Array.from(document.querySelectorAll("li.vjs-menu-item")).find((li) => {
+        const m = (li.textContent || "").trim().match(/^(\d{3,4})\s*p$/i);
+        return m && parseInt(m[1], 10) === bestP;
+      }) || bestLi;
+
     try {
-      li.click();
+      target.click();
     } catch (_) {}
     return true;
   }

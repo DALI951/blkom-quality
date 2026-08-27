@@ -8,7 +8,7 @@ Blkom's player is **Video.js** (`vjs-tech`). It builds the `<video>` and its qua
 
 `content.js` runs on a tight MutationObserver + interval and:
 
-1. **Clicks the highest-quality item in the Video.js quality menu** (`li.vjs-menu-item` whose text is e.g. `1080p`). It only clicks when that item is not already active (`.vjs-selected`), so it switches up to max and then stops.
+1. **Clicks the highest-quality item in the Video.js quality menu** (`li.vjs-menu-item` whose text is e.g. `1080p`). It **opens the dropdown first** (clicking a hidden item does nothing in Video.js), then clicks the highest item. It only acts when the highest item isn't already active (`aria-checked="true"` / `.vjs-selected`), so it switches up to max and then stops.
 2. **Backup** for servers with no quality menu: reorders `<source>` elements highest-first and points the `<video src>` at the highest-res URL.
 
 Each video is switched only until the max quality becomes active, so it doesn't fight your manual choice or loop.

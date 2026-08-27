@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Blkom Quality",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Forces blkom's video player to start at the highest available quality (720p/1080p) instead of 360p/480p.",
   "permissions": ["storage"],
   "host_permissions": [
