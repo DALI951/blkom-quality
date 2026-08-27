@@ -46,8 +46,11 @@
     } catch (_) {}
   }
 
-  // ---- Fallback 1: click the highest li.vjs-menu-item (only if API path can't) ----
-  let lastClickedAt = 0;
+  // ---- Fallback 1: click the highest li.vjs-menu-item ----
+  // Guard against infinite re-selection: only click when a HIGHER resolution
+  // than the last one we forced appears, or when the media source changes.
+  let lastForcedRes = 0;
+  let lastSrcSeen = "";
   function isActive(li) {
     return Boolean(
       li &&
@@ -81,10 +84,21 @@
       }
     }
     if (!bestLi) return;
+
+    // If the media's actual source changed (new episode/source), allow re-force.
+    const vid = document.querySelector("video");
+    const src = (vid && (vid.currentSrc || vid.src)) || "";
+    if (src !== lastSrcSeen) {
+      lastSrcSeen = src;
+      lastForcedRes = 0;
+    }
+
+    // Already on the highest quality -> done.
     if (isActive(bestLi)) return;
-    const now = Date.now();
-    if (now - lastClickedAt < 800) return;
-    lastClickedAt = now;
+
+    // Do NOT re-click a resolution we already forced (kills the infinite loop).
+    if (bestP <= lastForcedRes) return;
+
     openMenuFor(bestLi);
     let target =
       Array.from(document.querySelectorAll("li.vjs-menu-item")).find((li) => {
@@ -93,6 +107,7 @@
       }) || bestLi;
     try {
       target.click();
+      lastForcedRes = bestP;
     } catch (_) {}
   }
 
