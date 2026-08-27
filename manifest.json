@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Blkom Quality",
+  "version": "1.0.0",
+  "description": "Forces blkom's video player to start at the highest available quality (720p/1080p) instead of 360p.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "*://blkom.com/*",
+    "*://www.blkom.com/*",
+    "*://animeblkom.com/*",
+    "*://www.animeblkom.com/*",
+    "*://animeblkom.net/*",
+    "*://animeblkom.info/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://blkom.com/*",
+        "*://www.blkom.com/*",
+        "*://animeblkom.com/*",
+        "*://www.animeblkom.com/*",
+        "*://animeblkom.net/*",
+        "*://animeblkom.info/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_title": "Blkom Quality: Max quality on",
+    "default_popup": "popup.html"
+  }
+}

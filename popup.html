@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        width: 220px;
+        padding: 12px;
+        margin: 0;
+      }
+      h1 {
+        font-size: 14px;
+        margin: 0 0 10px;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+      }
+      input {
+        width: 16px;
+        height: 16px;
+      }
+      .hint {
+        margin-top: 10px;
+        font-size: 11px;
+        color: #666;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Blkom Quality</h1>
+    <label>
+      <input type="checkbox" id="toggle" checked />
+      Force highest quality
+    </label>
+    <p class="hint">Auto-plays at 720p/1080p when available.</p>
+    <script src="popup.js"></script>
+  </body>
+</html>
