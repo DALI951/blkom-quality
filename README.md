@@ -4,26 +4,14 @@ Chrome MV3 extension (loads in Brave/Edge/Chromium) that forces **blkom's** vide
 
 ## How it works
 
-Blkom's player is **Video.js** (`vjs-tech`) which renders a `<video>` tag with one `<source>` per quality:
+Blkom's player is **Video.js** (`vjs-tech`). It builds the `<video>` and its quality selector **dynamically after page load**, using the `videojs-quality-selector` plugin — a menu listing `360p / 480p / 720p / 1080p`.
 
-```html
-<video id="video_html5_api" src="...480p.mp4" ...>
-  <source src="...360p.mp4" label="360p" res="360">
-  <source src="...480p.mp4" label="480p" res="480">
-  <source src="...720p.mp4" label="720p" res="720">
-  <source src="...1080p.mp4" label="1080p" res="1080">
-</video>
-```
+`content.js` runs on a tight MutationObserver + interval and:
 
-The page hardcodes `src="...480p.mp4"` on the `<video>`, and a `src` attribute **overrides** the `<source>` list — so the browser always starts at 480p.
+1. **Clicks the highest-quality item in the Video.js quality menu** (`li.vjs-menu-item` whose text is e.g. `1080p`). It only clicks when that item is not already active (`.vjs-selected`), so it switches up to max and then stops.
+2. **Backup** for servers with no quality menu: reorders `<source>` elements highest-first and points the `<video src>` at the highest-res URL.
 
-`content.js` fixes this by, for every `<video>` with quality sources:
-
-1. **Reorders** the `<source>` elements so the highest resolution comes first.
-2. **Overrides** the `<video>`'s own `src` attribute with the highest-res URL (each `<source>` already carries its own signed token/query, reused verbatim).
-3. Calls `load()` to pick up the new source.
-
-It runs at `document_start` (before Video.js sets up) and re-applies on SPA navigation / DOM changes via a MutationObserver. Each video is fixed only once (WeakSet). The extension respects an on/off toggle in the popup.
+Each video is switched only until the max quality becomes active, so it doesn't fight your manual choice or loop.
 
 ## Install (Brave / Chrome / Edge)
 

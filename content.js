@@ -11,60 +11,113 @@
     });
   }
 
-  // blkom's player = Video.js (vjs-tech) with a per-quality <source> list
-  // (360p/480p/720p/1080p.mp4) AND a hardcoded <video src="...480p.mp4">
-  // attribute. The src attribute makes the browser play 480p and ignore the
-  // <source> list. Fix = put the highest-res <source> first AND point the
-  // video element's own src at that highest URL (each <source> already carries
-  // its own signed token/query, so we reuse it verbatim).
-  const fixed = new WeakSet();
+  // blkom's player = Video.js (vjs-tech). It builds the <video> + quality menu
+  // DYNAMICALLY after page load, so a document_start source reorder is undone.
+  // The reliable switch is the Video.js quality-selector menu: its items render
+  // as `li.vjs-menu-item` whose text is the resolution (e.g. "1080p"). We click
+  // the highest one whenever the menu re-renders, and stop once it's active
+  // (`.vjs-selected`). A source-reorder backup covers servers with no menu.
 
-  function resOf(el) {
-    const raw = el.getAttribute("res");
-    if (raw) return parseInt(raw, 10) || 0;
-    const m = ((el.getAttribute("label") || "") + " " + (el.src || "")).match(
-      /(\d{3,4})\s*p/i
+  let lastClickedAt = 0;
+
+  function clickBestQualityMenu() {
+    // videojs-quality-selector items (and their inner text spans).
+    const items = Array.from(
+      document.querySelectorAll(
+        "li.vjs-menu-item, li.vjs-menu-item .vjs-menu-item-text"
+      )
     );
-    return m ? parseInt(m[1], 10) || 0 : 0;
+    let bestP = -1,
+      bestEl = null;
+    for (const el of items) {
+      const txt = (el.textContent || "").trim();
+      const m = txt.match(/^(\d{3,4})\s*p$/i);
+      if (!m) continue;
+      const p = parseInt(m[1], 10);
+      if (p > bestP) {
+        bestP = p;
+        bestEl = el;
+      }
+    }
+    if (!bestEl) return false;
+
+    // Click target = the <li class="vjs-menu-item"> (the inner span bubbles ok).
+    const li =
+      bestEl.closest && bestEl.closest("li.vjs-menu-item")
+        ? bestEl.closest("li.vjs-menu-item")
+        : bestEl.parentElement;
+
+    // Already on the highest quality -> don't keep clicking.
+    if (li && li.classList.contains("vjs-selected")) return false;
+
+    // Throttle so a VJS source reload (which re-renders the menu) doesn't
+    // cause an endless rapid-fire of clicks.
+    const now = Date.now();
+    if (now - lastClickedAt < 800) return false;
+    lastClickedAt = now;
+
+    // Some quality-selector builds only honour the click when the menu is open.
+    const btn =
+      (li && li.closest(".vjs-quality-selector")) ||
+      document.querySelector(".vjs-quality-selector, .vjs-icon-cog");
+    if (btn && !btn.classList.contains("vjs-open")) {
+      try {
+        btn.click();
+      } catch (_) {}
+    }
+    try {
+      li.click();
+    } catch (_) {}
+    return true;
   }
 
-  function fixVideo(v) {
-    if (fixed.has(v) || v.tagName !== "VIDEO") return;
-    const sources = Array.from(v.querySelectorAll("source")).filter(
-      (s) => resOf(s) > 0
+  // Backup: reorder <source> + override the <video> src to the highest res,
+  // only for videos whose res comes from <source> elements (no selector menu).
+  const fixedSrc = new WeakSet();
+  function resOf(el) {
+    const raw = el.getAttribute && el.getAttribute("res");
+    if (raw) return parseInt(raw, 10) || 0;
+    const mm =
+      ((el.getAttribute && el.getAttribute("label")) || el.label || "") +
+      " " +
+      (el.src || "");
+    const q = mm.match(/(\d{3,4})\s*p/i);
+    return q ? parseInt(q[1], 10) || 0 : 0;
+  }
+  function fixVideoSources(v) {
+    if (fixedSrc.has(v) || v.tagName !== "VIDEO") return;
+    const sources = Array.from(v.querySelectorAll("source")).filter((s) => resOf(s) > 0);
+    if (sources.length < 2) return;
+    // If there's a VJS quality menu, prefer the menu click; leave sources alone.
+    const hasMenu = document.querySelector(
+      "li.vjs-menu-item, .vjs-quality-selector"
     );
-    if (sources.length === 0) return;
-
+    if (hasMenu) return;
     sources.sort((a, b) => resOf(b) - resOf(a));
     const best = sources[0];
     let changed = false;
-
-    // 1) Reorder so the highest-res source is first.
-    if (sources[0] !== v.querySelector("source")) {
+    if (v.querySelector("source") !== best) {
       const frag = document.createDocumentFragment();
       sources.forEach((s) => frag.appendChild(s));
       v.insertBefore(frag, v.firstChild);
       changed = true;
     }
-
-    // 2) Override the video's own src (the thing that forces 480p).
     const bestUrl = best.src || best.getAttribute("src");
     if (bestUrl && v.getAttribute("src") !== bestUrl) {
       v.setAttribute("src", bestUrl);
       changed = true;
     }
-
     if (changed) {
-      // Let the (possibly already-initialized) player pick up the new source.
       try {
         v.load();
       } catch (_) {}
     }
-    fixed.add(v);
+    fixedSrc.add(v);
   }
 
   function scan() {
-    document.querySelectorAll("video").forEach(fixVideo);
+    document.querySelectorAll("video").forEach(fixVideoSources);
+    clickBestQualityMenu();
   }
 
   async function run() {
@@ -72,7 +125,7 @@
     scan();
   }
 
-  const iv = setInterval(run, 1000);
+  const iv = setInterval(run, 700);
 
   let lastUrl = location.href;
   new MutationObserver(() => {
