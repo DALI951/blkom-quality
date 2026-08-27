@@ -11,133 +11,82 @@
     });
   }
 
-  // Track hls.js instances so we can force max level.
-  const hlsInstances = new Set();
+  // blkom's player = Video.js (vjs-tech) with a per-quality <source> list
+  // (360p/480p/720p/1080p.mp4) AND a hardcoded <video src="...480p.mp4">
+  // attribute. The src attribute makes the browser play 480p and ignore the
+  // <source> list. Fix = put the highest-res <source> first AND point the
+  // video element's own src at that highest URL (each <source> already carries
+  // its own signed token/query, so we reuse it verbatim).
+  const fixed = new WeakSet();
 
-  function forceMax(hls) {
-    hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
-      lockHighest(hls, data);
-    });
+  function resOf(el) {
+    const raw = el.getAttribute("res");
+    if (raw) return parseInt(raw, 10) || 0;
+    const m = ((el.getAttribute("label") || "") + " " + (el.src || "")).match(
+      /(\d{3,4})\s*p/i
+    );
+    return m ? parseInt(m[1], 10) || 0 : 0;
   }
 
-  function lockHighest(hls, data) {
-    const n =
-      (data && data.levels && data.levels.length) ||
-      (hls.levels && hls.levels.length) ||
-      0;
-    if (!n) return;
-    const max = n - 1;
-    // If the user already chose a lower level, don't fight them.
-    if (hls.currentLevel !== -1 && hls.currentLevel < max) return;
-    hls.startLevel = max; // start at the highest
-    hls.currentLevel = max; // and lock to it
-    try {
-      hls.autoLevelCapping = max;
-    } catch (_) {}
-  }
+  function fixVideo(v) {
+    if (fixed.has(v) || v.tagName !== "VIDEO") return;
+    const sources = Array.from(v.querySelectorAll("source")).filter(
+      (s) => resOf(s) > 0
+    );
+    if (sources.length === 0) return;
 
-  // Re-apply to instances that already parsed their manifest (post-SPA nav).
-  function forceMaxLock(hls) {
-    try {
-      lockHighest(hls, null);
-    } catch (_) {}
-  }
+    sources.sort((a, b) => resOf(b) - resOf(a));
+    const best = sources[0];
+    let changed = false;
 
-  // Strategy 1: catch the hls.js constructor when a new player instance is made.
-  const origHls = window.Hls;
-  if (origHls && typeof origHls === "function") {
-    try {
-      const Patched = function (...args) {
-        const inst = new origHls(...args);
-        hlsInstances.add(inst);
-        forceMax(inst);
-        return inst;
-      };
-      Patched.prototype = origHls.prototype;
-      Patched.Events = origHls.Events;
-      Object.keys(origHls).forEach((k) => {
-        if (!(k in Patched)) Patched[k] = origHls[k];
-      });
-      Patched.isSupported = origHls.isSupported;
-      window.Hls = Patched;
-    } catch (_) {}
-  }
-
-  // Strategy 2: periodically click the highest-quality item in any quality menu.
-  let lastClicked = 0;
-  function clickBestQuality() {
-    const now = Date.now();
-    if (now - lastClicked < 1500) return;
-    const menus = [
-      ...document.querySelectorAll(
-        "[class*='quality'] li, [class*='quality'] button, .quality-menu-item"
-      ),
-    ];
-    // Pick the candidate whose text has the highest resolution number.
-    let best = null;
-    let bestP = -1;
-    for (const el of menus) {
-      const m = (el.textContent || "").match(/(\d{3,4})\s*p/i);
-      if (!m) continue;
-      const p = parseInt(m[1], 10);
-      if (p > bestP) {
-        bestP = p;
-        best = el;
-      }
+    // 1) Reorder so the highest-res source is first.
+    if (sources[0] !== v.querySelector("source")) {
+      const frag = document.createDocumentFragment();
+      sources.forEach((s) => frag.appendChild(s));
+      v.insertBefore(frag, v.firstChild);
+      changed = true;
     }
-    if (best) {
+
+    // 2) Override the video's own src (the thing that forces 480p).
+    const bestUrl = best.src || best.getAttribute("src");
+    if (bestUrl && v.getAttribute("src") !== bestUrl) {
+      v.setAttribute("src", bestUrl);
+      changed = true;
+    }
+
+    if (changed) {
+      // Let the (possibly already-initialized) player pick up the new source.
       try {
-        best.click();
-        lastClicked = now;
+        v.load();
       } catch (_) {}
     }
+    fixed.add(v);
   }
 
-  // Strategy 3: some players persist quality via localStorage; bump 360p to 720p if present.
-  function bumpStoredQuality() {
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        const v = localStorage.getItem(k);
-        if (v && /360/i.test(v + "") && /(qual|res)/i.test(k)) {
-          localStorage.setItem(k, v.replace(/360/gi, "720"));
-        }
-      }
-    } catch (_) {}
+  function scan() {
+    document.querySelectorAll("video").forEach(fixVideo);
   }
 
-  async function run(opts) {
+  async function run() {
     if (!(await enabled())) return;
-    const { urlChanged } = opts || {};
-    bumpStoredQuality();
-    // Force max only on initial load / SPA navigation so we don't fight the
-    // user's manual quality choice every second; the menu clicker still runs
-    // on DOM changes so a late-rendered quality menu still gets maxed.
-    if (urlChanged) {
-      hlsInstances.forEach(forceMaxLock);
-      clickBestQuality();
-    } else {
-      clickBestQuality();
-    }
+    scan();
   }
 
-  const iv = setInterval(() => run(), 1200);
+  const iv = setInterval(run, 1000);
 
-  // Re-run on SPA navigations AND whenever the DOM changes, so each strategy
-  // keeps chasing newly-injected players / quality menus. The per-strategy
-  // throttles prevent busy-looping.
   let lastUrl = location.href;
   new MutationObserver(() => {
     const urlChanged = location.href !== lastUrl;
     if (urlChanged) lastUrl = location.href;
-    run({ urlChanged });
+    run();
   }).observe(document.documentElement, {
     subtree: true,
     childList: true,
     attributes: true,
   });
 
-  run({ urlChanged: true });
-  window.addEventListener("blkom-quality:disabled", () => clearInterval(iv), { once: true });
+  run();
+  window.addEventListener("blkom-quality:disabled", () => clearInterval(iv), {
+    once: true,
+  });
 })();
