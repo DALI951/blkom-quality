@@ -11,20 +11,36 @@
     });
   }
 
-  // Track players and their hls.js instances so we can force max level.
-  const players = new Set();
+  // Track hls.js instances so we can force max level.
   const hlsInstances = new Set();
 
   function forceMax(hls) {
     hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
-      const n = (data && data.levels && data.levels.length) || hls.levels.length;
-      if (!n) return;
-      hls.startLevel = n - 1; // start at the highest
-      hls.currentLevel = n - 1; // and lock to it
-      try {
-        hls.autoLevelCapping = n - 1;
-      } catch (_) {}
+      lockHighest(hls, data);
     });
+  }
+
+  function lockHighest(hls, data) {
+    const n =
+      (data && data.levels && data.levels.length) ||
+      (hls.levels && hls.levels.length) ||
+      0;
+    if (!n) return;
+    const max = n - 1;
+    // If the user already chose a lower level, don't fight them.
+    if (hls.currentLevel !== -1 && hls.currentLevel < max) return;
+    hls.startLevel = max; // start at the highest
+    hls.currentLevel = max; // and lock to it
+    try {
+      hls.autoLevelCapping = max;
+    } catch (_) {}
+  }
+
+  // Re-apply to instances that already parsed their manifest (post-SPA nav).
+  function forceMaxLock(hls) {
+    try {
+      lockHighest(hls, null);
+    } catch (_) {}
   }
 
   // Strategy 1: catch the hls.js constructor when a new player instance is made.
@@ -45,19 +61,6 @@
       Patched.isSupported = origHls.isSupported;
       window.Hls = Patched;
     } catch (_) {}
-  }
-
-  // Also monitor any player instances exposed globally (PlayerJS exposes window.player or via element).
-  function scanPlayers() {
-    document.querySelectorAll("video").forEach((v) => {
-      if (players.has(v)) return;
-      players.add(v);
-      // If a video is already getting a source, add a one-shot manifest listener.
-      const anyHls = (window.Hls && window.Hls.isSupported()) ? window : null;
-      if (anyHls) {
-        // A late/global hls instance reference.
-      }
-    });
   }
 
   // Strategy 2: periodically click the highest-quality item in any quality menu.
@@ -104,26 +107,37 @@
     } catch (_) {}
   }
 
-  async function run() {
+  async function run(opts) {
     if (!(await enabled())) return;
-    scanPlayers();
+    const { urlChanged } = opts || {};
     bumpStoredQuality();
-    clickBestQuality();
+    // Force max only on initial load / SPA navigation so we don't fight the
+    // user's manual quality choice every second; the menu clicker still runs
+    // on DOM changes so a late-rendered quality menu still gets maxed.
+    if (urlChanged) {
+      hlsInstances.forEach(forceMaxLock);
+      clickBestQuality();
+    } else {
+      clickBestQuality();
+    }
   }
 
-  const iv = setInterval(async () => {
-    if (!(await enabled())) return;
-    run();
-  }, 1200);
+  const iv = setInterval(() => run(), 1200);
 
-  // Re-run quickly on SPA navigations / URL changes.
+  // Re-run on SPA navigations AND whenever the DOM changes, so each strategy
+  // keeps chasing newly-injected players / quality menus. The per-strategy
+  // throttles prevent busy-looping.
   let lastUrl = location.href;
   new MutationObserver(() => {
-    if (location.href !== lastUrl) {
-      lastUrl = location.href;
-      run();
-    }
-  }).observe(document.documentElement, { subtree: true, childList: true });
+    const urlChanged = location.href !== lastUrl;
+    if (urlChanged) lastUrl = location.href;
+    run({ urlChanged });
+  }).observe(document.documentElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+  });
 
+  run({ urlChanged: true });
   window.addEventListener("blkom-quality:disabled", () => clearInterval(iv), { once: true });
 })();
