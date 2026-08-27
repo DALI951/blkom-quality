@@ -16,68 +16,34 @@
   // The reliable switch is the plugin's OWN API, not clicking menu <li>s:
   //   player.currentResolution(label)   // setter
   //   player.getGroupedSrc()            // -> [{ label, res?, sources }]
-  // Content scripts run in an isolated world and can't see the page's
-  // `window.videojs`, so we inject a MAIN-WORLD script that reaches the
-  // real player object and calls the API. It lives in the page and re-asserts
-  // as the player (re)initializes. A DOM click + <source> reorder remain as
-  // fallbacks for players that don't expose the plugin API.
+  //
+  // Two obstacles:
+  //  - Content scripts run in an ISOLATED world -> can't see window.videojs.
+  //  - blkom's CSP blocks inline <script> injection (confirmed live, so the
+  //    tag-based main-world approach failed with "violates CSP").
+  // The fix: the background service worker executes main.js in the MAIN world
+  // via chrome.scripting.executeScript({world:'MAIN'}) — an external file that
+  // CSP does not block. main.js owns the player-API logic + its own poll loop.
+  // The DOM click + <source> reorder below remain as fallbacks.
 
   function injectMainWorld() {
-    if (document.getElementById("blkom-quality-main")) return;
-    const s = document.createElement("script");
-    s.id = "blkom-quality-main";
-    s.textContent = `
-(function () {
-  var dbg = (window.__blkomQualityMain = { runs: 0, lastAction: 'none', log: [] });
-  function log(m) { dbg.log.push(m); try { console.log('[blkom-quality]', m); } catch (e) {} }
-  function resOfGroup(g) {
-    if (g && g.res) return g.res;
-    var m = (g && g.label || '').match(/(\\d{3,4})\\s*p/i);
-    return m ? parseInt(m[1], 10) : 0;
-  }
-  function bestLabel(p) {
-    if (!p || !p.getGroupedSrc) return null;
-    var groups = [];
-    try { groups = p.getGroupedSrc() || []; } catch (e) { return null; }
-    var best = null, bestRes = -1;
-    for (var i = 0; i < groups.length; i++) {
-      var r = resOfGroup(groups[i]);
-      if (r > bestRes) { bestRes = r; best = groups[i]; }
-    }
-    return best ? best.label : null;
-  }
-  function setBest(p, label) {
-    if (!p || !label) return false;
-    var cur = null;
-    try { cur = p.currentResolution ? p.currentResolution() : null; } catch (e) {}
-    if (cur && cur.label === label) return false; // already max
     try {
-      p.currentResolution(label);
-      dbg.lastAction = 'set ' + label;
-      log('set highest resolution ' + label);
-      return true;
+      chrome.runtime.sendMessage({ type: "force-highest" }, (resp) => {
+        if (chrome.runtime.lastError) {
+          log("main-world injection failed: " + chrome.runtime.lastError.message);
+        } else if (resp && resp.ok === false) {
+          log("main-world injection error: " + (resp.err || "unknown"));
+        }
+      });
     } catch (e) {
-      dbg.lastAction = 'set-error: ' + (e && e.message);
-      return false;
+      log("injectMainWorld error: " + (e && e.message));
     }
   }
-  function scan() {
-    dbg.runs++;
-    var vjs = window.videojs || (window.Shadow && window.Shadow.videojs) || null;
-    var players = [];
-    if (vjs) { try { players = Object.keys(vjs.players || {}).map(function (k) { return vjs.players[k]; }); } catch (e) {} }
-    if (!players.length) { dbg.lastAction = 'no-players'; return; }
-    for (var i = 0; i < players.length; i++) {
-      var p = players[i];
-      var label = bestLabel(p);
-      if (label) setBest(p, label);
-    }
-  }
-  scan();
-  setInterval(scan, 600);
-})();
-`;
-    (document.head || document.documentElement).appendChild(s);
+
+  function log(msg) {
+    try {
+      console.log("[blkom-quality]", msg);
+    } catch (_) {}
   }
 
   // ---- Fallback 1: click the highest li.vjs-menu-item (only if API path can't) ----
