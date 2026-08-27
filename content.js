@@ -19,6 +19,19 @@
   // (`.vjs-selected`). A source-reorder backup covers servers with no menu.
 
   let lastClickedAt = 0;
+  const dbg = (window.__blkomQuality = {
+    scans: 0,
+    lastBestRes: -1,
+    lastAction: "none",
+    log: [],
+    clickCount: 0,
+  });
+  function log(msg) {
+    dbg.log.push(msg);
+    try {
+      console.log("[blkom-quality]", msg);
+    } catch (_) {}
+  }
 
   function isActive(li) {
     return Boolean(
@@ -61,10 +74,20 @@
         bestLi = li;
       }
     }
-    if (!bestLi) return false;
+    if (!bestLi) {
+      dbg.lastAction = "no-menu-items";
+      return false;
+    }
+    dbg.lastBestRes = bestP;
 
     // Already on the highest quality -> stop (don't re-click / loop).
-    if (isActive(bestLi)) return false;
+    if (isActive(bestLi)) {
+      dbg.lastAction = "already-max";
+      log("highest already active (" + bestP + "p), stopping");
+      return false;
+    }
+    dbg.lastAction = "clicking-" + bestP + "p";
+    log("menu open, clicking highest item " + bestP + "p");
 
     // Throttle so a VJS source reload (which re-renders the menu) doesn't
     // cause an endless rapid-fire of clicks.
@@ -83,7 +106,13 @@
 
     try {
       target.click();
-    } catch (_) {}
+      dbg.clickCount++;
+      log("clicked " + bestP + "p item (aria-checked was false)");
+    } catch (e) {
+      if (e instanceof Error) {
+        dbg.lastAction = "click-error: " + e.message;
+      }
+    }
     return true;
   }
 
