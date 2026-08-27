@@ -4,9 +4,10 @@
 // page's CSP (which blocks inline scripts) does not block it.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && msg.type === "force-highest") {
+    const frameIds = typeof sender.frameId === "number" ? [sender.frameId] : [0];
     chrome.scripting
       .executeScript({
-        target: { tabId: sender.tab.id },
+        target: { tabId: sender.tab.id, frameIds },
         files: ["main.js"],
         world: "MAIN",
       })

@@ -4,7 +4,7 @@ Chrome MV3 extension (loads in Brave/Edge/Chromium) that forces **blkom's** vide
 
 ## How it works
 
-Blkom's player is **Video.js** using the **`videojs-resolution-switcher`** plugin (confirmed live). It builds the `<video>` and its resolution menu dynamically after page load.
+Blkom's player is **Video.js** using the **`videojs-resolution-switcher`** plugin (confirmed live). It builds the `<video>` and its resolution menu dynamically after page load inside a **`bkvideo.online` iframe embed**, so the extension targets both `blkom.com` and `bkvideo.online` frames.
 
 `content.js` switches to the highest quality the **officially supported way** — by calling the plugin's **player API**:
 
